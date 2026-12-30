@@ -148,13 +148,20 @@
       return roomFee + elecTotal + waterTotal + garbageFee;
     }
 
+    function parseDmy(str) {
+      const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(str || '');
+      if (!m) return 0;
+      return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1])).getTime();
+    }
+
     function render(rooms, records, settings) {
       const periodEl = document.getElementById('period');
       const listEl = document.getElementById('list');
 
-      // Lấy kỳ mới nhất theo end_date / created_at
+      // Lấy kỳ mới nhất theo end_date (DD/MM/YYYY) rồi mới tới created_at
       const sortedRecords = [...records].sort((a, b) => {
-        if (a.end_date !== b.end_date) return b.end_date.localeCompare(a.end_date);
+        const diff = parseDmy(b.end_date) - parseDmy(a.end_date);
+        if (diff !== 0) return diff;
         return (b.created_at || '').localeCompare(a.created_at || '');
       });
 
