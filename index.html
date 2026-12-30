@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Tiền Phòng Trọ</title>
+  <link rel="manifest" href="manifest.json" />
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif;
+      background: #0f172a;
+      color: #f8fafc;
+      min-height: 100vh;
+      padding: 20px 16px 32px;
+      pointer-events: none; /* Chặn mọi thao tác chạm */
+      touch-action: pan-y;  /* Chỉ cho phép cuộn dọc */
+    }
+
+    .header {
+      text-align: center;
+      margin-bottom: 20px;
+      padding-bottom: 14px;
+      border-bottom: 2px solid #334155;
+    }
+
+    .title {
+      font-size: 28px;
+      font-weight: 800;
+      letter-spacing: 0.5px;
+      color: #ffffff;
+    }
+
+    .period {
+      margin-top: 6px;
+      font-size: 20px;
+      font-weight: 600;
+      color: #93c5fd;
+    }
+
+    .list {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+      max-width: 540px;
+      margin: 0 auto;
+    }
+
+    .card {
+      background: #1e293b;
+      border: 2px solid #334155;
+      border-radius: 16px;
+      padding: 18px 20px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .room-name {
+      font-size: 26px;
+      font-weight: 700;
+      color: #f1f5f9;
+      line-height: 1.2;
+    }
+
+    .room-total {
+      font-size: 28px;
+      font-weight: 800;
+      color: #4ade80;
+      text-align: right;
+      white-space: nowrap;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .room-total.empty {
+      color: #94a3b8;
+      font-size: 22px;
+      font-weight: 600;
+    }
+
+    .status {
+      text-align: center;
+      font-size: 22px;
+      color: #cbd5e1;
+      padding: 40px 16px;
+    }
+  </style>
+</head>
+<body>
+  <header class="header">
+    <div class="title">TIỀN PHÒNG TRỌ</div>
+    <div class="period" id="period">Đang tải...</div>
+  </header>
+
+  <main class="list" id="list">
+    <div class="status">Đang tải dữ liệu...</div>
+  </main>
+
+  <script>
+    const SUPABASE_URL = 'https://gsbuxzftnpkuizaujjiv.supabase.co';
+    const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImdzYnV4emZ0bnBrdWl6YXVqaml2Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3Nzc1MDU0NTIsImV4cCI6MjA5MzA4MTQ1Mn0.djsWFLZJkhEXtEqsq2eu53pxvGF6HaLvPq1uKO2xMnc';
+
+    const HEADERS = {
+      apikey: SUPABASE_KEY,
+      Authorization: `Bearer ${SUPABASE_KEY}`,
+    };
+
+    async function sbGet(path) {
+      const res = await fetch(`${SUPABASE_URL}/rest/v1/${path}`, {
+        headers: HEADERS,
+        cache: 'no-store',
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return res.json();
+    }
+
+    function fmtVnd(n) {
+      return `${Number(n || 0).toLocaleString('vi-VN')} đ`;
+    }
+
+    function calcTotal(room, record, settings) {
+      if (!record) return null;
+      const elecUsed = Math.max(0, (record.elec_new || 0) - (record.elec_old || 0));
+      const waterUsed = Math.max(0, (record.water_new || 0) - (record.water_old || 0));
+
+      const elecTotal = elecUsed * (settings.elec_price ?? 3000);
+      const waterPrice = settings.water_price ?? 11000;
+      const waterOver = settings.water_price_over ?? 12000;
+      const waterTotal =
+        waterUsed <= 10
+          ? waterUsed * waterPrice
+          : 10 * waterPrice + (waterUsed - 10) * waterOver;
+
+      const roomFee = room.room_fee ?? 700000;
+      const garbageFee = settings.garbage_fee ?? 10000;
+      return roomFee + elecTotal + waterTotal + garbageFee;
+    }
+
+    function render(rooms, records, settings) {
+      const periodEl = document.getElementById('period');
+      const listEl = document.getElementById('list');
+
+      // Lấy kỳ mới nhất theo end_date / created_at
+      const sortedRecords = [...records].sort((a, b) => {
+        if (a.end_date !== b.end_date) return b.end_date.localeCompare(a.end_date);
+        return (b.created_at || '').localeCompare(a.created_at || '');
+      });
+
+      const latest = sortedRecords[0];
+      if (!latest) {
+        periodEl.textContent = 'Chưa có kỳ ghi';
+      } else {
+        periodEl.textContent = `Kỳ: ${latest.start_date} → ${latest.end_date}`;
+      }
+
+      const periodRecords = latest
+        ? records.filter(
+            (r) => r.start_date === latest.start_date && r.end_date === latest.end_date
+          )
+        : [];
+
+      const byRoom = new Map(periodRecords.map((r) => [r.room_id, r]));
+
+      if (!rooms.length) {
+        listEl.innerHTML = '<div class="status">Chưa có danh sách phòng</div>';
+        return;
+      }
+
+      listEl.innerHTML = rooms
+        .sort((a, b) => (a.sort_order ?? 0) - (b.sort_order ?? 0))
+        .map((room) => {
+          const total = calcTotal(room, byRoom.get(room.id), settings);
+          const totalHtml =
+            total === null
+              ? '<div class="room-total empty">Chưa ghi</div>'
+              : `<div class="room-total">${fmtVnd(total)}</div>`;
+          return `
+            <div class="card">
+              <div class="room-name">${room.name}</div>
+              ${totalHtml}
+            </div>
+          `;
+        })
+        .join('');
+    }
+
+    async function load() {
+      try {
+        const [rooms, settingsArr, records] = await Promise.all([
+          sbGet('rooms?select=id,name,room_fee,sort_order&order=sort_order.asc'),
+          sbGet('settings?select=*&limit=1'),
+          sbGet('records?select=room_id,start_date,end_date,elec_old,elec_new,water_old,water_new,created_at'),
+        ]);
+        render(rooms, records, settingsArr[0] || {});
+      } catch (err) {
+        document.getElementById('period').textContent = 'Không có kết nối';
+        document.getElementById('list').innerHTML =
+          '<div class="status">Không tải được dữ liệu. Tự thử lại sau...</div>';
+      }
+    }
+
+    load();
+    setInterval(load, 60000);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') load();
+    });
+  </script>
+</body>
+</html>
